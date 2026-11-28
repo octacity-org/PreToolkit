@@ -152,10 +152,23 @@ X_test_filled = imputer.transform(X_test)
 print(imputer.statistics_)
 ```
 
+`CategoricalEncoder` sorts text categories alphabetically by default. Pass
+`categories=` to set the order yourself, for example so that ordinal codes follow
+a size order. Columns not in the dict keep the default behaviour.
+
+```python
+from pretoolkit import CategoricalEncoder
+
+X = pd.DataFrame({"size": ["S", "L", "M"]})
+encoder = CategoricalEncoder(method="ordinal", categories={"size": ["S", "M", "L"]})
+print(encoder.fit_transform(X)["size"].tolist())
+# [0, 2, 1]
+```
+
 | Block | What it does | Options |
 |-------|--------------|---------|
 | `MissingValueImputer` | Fills missing values | `mean`, `median`, `most_frequent` |
-| `CategoricalEncoder` | Converts categories to numbers | `onehot`, `ordinal`; `handle_unknown="error"` or `"ignore"` |
+| `CategoricalEncoder` | Converts categories to numbers | `onehot`, `ordinal`; `handle_unknown="error"` or `"ignore"`; `categories={column: [...]}` sets the category order |
 | `FeatureScaler` | Normalizes value ranges | `standard`, `minmax` |
 | `Pipeline` | Chains blocks in sequence | — |
 
