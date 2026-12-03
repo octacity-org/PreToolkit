@@ -33,6 +33,7 @@ BLOCKS = [
     CategoricalEncoder(method="ordinal", handle_unknown="ignore"),
     FeatureScaler(method="standard"),
     FeatureScaler(method="minmax"),
+    FeatureScaler(method="robust"),
     # The README quick start chain.
     Pipeline(
         [
