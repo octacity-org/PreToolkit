@@ -5,7 +5,7 @@ from sklearn.base import clone
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import GridSearchCV, cross_val_score
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import RobustScaler, StandardScaler
 
 from pretoolkit import BasePreprocessor, FeatureScaler, NotFittedError
 
@@ -83,7 +83,7 @@ def test_minmax_maps_training_data_to_unit_interval(train):
 # --- leakage ----------------------------------------------------------------
 
 
-@pytest.mark.parametrize("method", ["standard", "minmax"])
+@pytest.mark.parametrize("method", ["standard", "minmax", "robust"])
 def test_transform_uses_statistics_from_fit_only(train, method):
     block = FeatureScaler(method=method).fit(train)
     test = pd.DataFrame({"a": [5.0], "b": [100]})
@@ -96,7 +96,7 @@ def test_transform_uses_statistics_from_fit_only(train, method):
 # --- column handling --------------------------------------------------------
 
 
-@pytest.mark.parametrize("method", ["standard", "minmax"])
+@pytest.mark.parametrize("method", ["standard", "minmax", "robust"])
 def test_non_numeric_columns_pass_through(method):
     X = pd.DataFrame(
         {
@@ -114,7 +114,51 @@ def test_non_numeric_columns_pass_through(method):
     assert list(out.columns) == ["num", "cat", "flag"]
 
 
-@pytest.mark.parametrize("method", ["standard", "minmax"])
+# --- robust method ------------------------------------------------------------
+
+
+def test_robust_learns_median_and_iqr():
+    X = pd.DataFrame({"a": [1.0, 2.0, 3.0, 4.0, 1000.0]})
+    block = FeatureScaler(method="robust").fit(X)
+    assert block.center_ == {"a": 3.0}
+    assert block.scale_ == {"a": 2.0}
+    assert block.transform(X)["a"].tolist() == [-1.0, -0.5, 0.0, 0.5, 498.5]
+
+
+def test_robust_matches_sklearn_robust_scaler(xy):
+    X, _ = xy
+    X = X.copy()
+    X.loc[0, "x1"] = 50.0  # an outlier
+    ours = FeatureScaler(method="robust").fit(X).transform(X)
+    theirs = RobustScaler().fit_transform(X)
+    assert np.allclose(ours.to_numpy(), theirs)
+
+
+def test_robust_uses_training_statistics_for_new_data(xy):
+    X, _ = xy
+    block = FeatureScaler(method="robust").fit(X)
+    new = X.iloc[:5] + 100.0
+    theirs = RobustScaler().fit(X).transform(new)
+    assert np.allclose(block.transform(new).to_numpy(), theirs)
+
+
+def test_robust_zero_iqr_gets_scale_one():
+    # More than half of the values are equal, so the IQR is 0.
+    X = pd.DataFrame({"a": [5.0, 5.0, 5.0, 5.0, 9.0]})
+    block = FeatureScaler(method="robust").fit(X)
+    assert block.scale_ == {"a": 1.0}
+    assert block.transform(X)["a"].tolist() == [0.0, 0.0, 0.0, 0.0, 4.0]
+
+
+def test_robust_nearly_constant_column_is_treated_as_constant():
+    # The rounding-noise rule from #24 applies to robust as well.
+    X = pd.DataFrame({"x": [0.3, 0.3, 0.1 + 0.2, 0.1 + 0.2, 0.1 + 0.2]})
+    block = FeatureScaler(method="robust").fit(X)
+    assert block.scale_ == {"x": 1.0}
+    np.testing.assert_allclose(block.transform(X)["x"], 0.0, atol=1e-12)
+
+
+@pytest.mark.parametrize("method", ["standard", "minmax", "robust"])
 def test_constant_column_gets_scale_one_and_becomes_zero(method):
     X = pd.DataFrame({"c": [4.0, 4.0, 4.0]})
     block = FeatureScaler(method=method).fit(X)
@@ -123,7 +167,7 @@ def test_constant_column_gets_scale_one_and_becomes_zero(method):
     assert out["c"].tolist() == [0.0, 0.0, 0.0]
 
 
-@pytest.mark.parametrize("method", ["standard", "minmax"])
+@pytest.mark.parametrize("method", ["standard", "minmax", "robust"])
 def test_nearly_constant_column_is_treated_as_constant(method):
     # 0.1 + 0.2 differs from 0.3 only by floating-point rounding.
     X = pd.DataFrame({"x": [0.1 + 0.2, 0.3, 0.3]})
@@ -140,7 +184,7 @@ def test_nearly_constant_column_matches_sklearn_standard_scaler():
     np.testing.assert_allclose(ours.to_numpy(), theirs, atol=1e-12)
 
 
-@pytest.mark.parametrize("method", ["standard", "minmax"])
+@pytest.mark.parametrize("method", ["standard", "minmax", "robust"])
 def test_large_nearly_constant_column_is_treated_as_constant(method):
     # The threshold is relative to the column's magnitude: 1e-10 noise on 1e6
     # is below rounding error for numbers of that size.
@@ -170,18 +214,21 @@ def test_small_real_spread_around_zero_is_scaled_normally(method):
     np.testing.assert_allclose(out, expected, atol=1e-12)
 
 
-@pytest.mark.parametrize("method", ["standard", "minmax"])
+@pytest.mark.parametrize("method", ["standard", "minmax", "robust"])
 def test_missing_values_ignored_in_fit_and_kept_in_output(method):
     X = pd.DataFrame({"a": [1.0, np.nan, 3.0]})
     block = FeatureScaler(method=method).fit(X)
-    assert block.center_["a"] == pytest.approx(2.0 if method == "standard" else 1.0)
-    assert block.scale_["a"] == pytest.approx(1.0 if method == "standard" else 2.0)
+    # The NaN is skipped: statistics come from the values [1, 3].
+    expected = {"standard": (2.0, 1.0), "minmax": (1.0, 2.0), "robust": (2.0, 1.0)}
+    center, scale = expected[method]
+    assert block.center_["a"] == pytest.approx(center)
+    assert block.scale_["a"] == pytest.approx(scale)
     out = block.transform(X)
     assert np.isnan(out.loc[1, "a"])
     assert not np.isnan(out.loc[[0, 2], "a"]).any()
 
 
-@pytest.mark.parametrize("method", ["standard", "minmax"])
+@pytest.mark.parametrize("method", ["standard", "minmax", "robust"])
 def test_transform_returns_new_frame_and_does_not_modify_input(train, method):
     original = train.copy()
     block = FeatureScaler(method=method).fit(train)
@@ -216,7 +263,7 @@ def test_clone_of_fitted_block_is_unfitted_copy(train):
 # --- scikit-learn compatibility ---------------------------------------------
 
 
-@pytest.mark.parametrize("method", ["standard", "minmax"])
+@pytest.mark.parametrize("method", ["standard", "minmax", "robust"])
 def test_cross_val_score_runs_in_sklearn_pipeline(xy, method):
     X, y = xy
     pipe = make_pipeline(FeatureScaler(method=method), LogisticRegression())
@@ -230,9 +277,13 @@ def test_grid_search_tunes_method(xy):
     pipe = make_pipeline(FeatureScaler(), LogisticRegression())
     search = GridSearchCV(
         pipe,
-        {"featurescaler__method": ["standard", "minmax"]},
+        {"featurescaler__method": ["standard", "minmax", "robust"]},
         cv=3,
         error_score="raise",
     )
     search.fit(X, y)
-    assert search.best_params_["featurescaler__method"] in ("standard", "minmax")
+    assert search.best_params_["featurescaler__method"] in (
+        "standard",
+        "minmax",
+        "robust",
+    )

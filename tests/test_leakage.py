@@ -37,6 +37,7 @@ BLOCKS = [
     ),
     FeatureScaler(method="standard"),
     FeatureScaler(method="minmax"),
+    FeatureScaler(method="robust"),
     # The README quick start chain.
     Pipeline(
         [
