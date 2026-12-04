@@ -22,6 +22,7 @@ from pretoolkit import (
     CategoricalEncoder,
     FeatureScaler,
     MissingValueImputer,
+    OutlierClipper,
     Pipeline,
 )
 
@@ -38,6 +39,8 @@ BLOCKS = [
     FeatureScaler(method="standard"),
     FeatureScaler(method="minmax"),
     FeatureScaler(method="robust"),
+    OutlierClipper(method="iqr", factor=1.5),
+    OutlierClipper(method="quantile", quantiles=(0.01, 0.99)),
     # The README quick start chain.
     Pipeline(
         [

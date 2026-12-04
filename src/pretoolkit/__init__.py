@@ -1,6 +1,7 @@
 """Composable, reproducible data preprocessing for machine learning."""
 
 from pretoolkit.base import BasePreprocessor, NotFittedError
+from pretoolkit.clipper import OutlierClipper
 from pretoolkit.encoder import CategoricalEncoder
 from pretoolkit.imputer import MissingValueImputer
 from pretoolkit.pipeline import Pipeline
@@ -12,5 +13,6 @@ __all__ = [
     "FeatureScaler",
     "MissingValueImputer",
     "NotFittedError",
+    "OutlierClipper",
     "Pipeline",
 ]

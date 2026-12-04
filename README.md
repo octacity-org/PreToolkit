@@ -127,6 +127,7 @@ BasePreprocessor (abstract)
 Concrete blocks:
   |-- MissingValueImputer   (mean / median / most_frequent)
   |-- CategoricalEncoder    (one-hot / ordinal)
+  |-- OutlierClipper        (iqr / quantile)
   \-- FeatureScaler         (standard / minmax / robust)
 
 Pipeline (also a BasePreprocessor):
@@ -169,6 +170,7 @@ print(encoder.fit_transform(X)["size"].tolist())
 |-------|--------------|---------|
 | `MissingValueImputer` | Fills missing values | `mean`, `median`, `most_frequent` |
 | `CategoricalEncoder` | Converts categories to numbers | `onehot`, `ordinal`; `handle_unknown="error"` or `"ignore"`; `categories={column: [...]}` sets the category order |
+| `OutlierClipper` | Clips outliers to bounds learned from training data (never drops rows) | `iqr` (`factor`), `quantile` (`quantiles`) |
 | `FeatureScaler` | Normalizes value ranges | `standard`, `minmax`, `robust` |
 | `Pipeline` | Chains blocks in sequence | — |
 
