@@ -1,5 +1,7 @@
 """Encode categorical columns as numbers using categories learned during fitting."""
 
+from collections.abc import Iterable, Mapping
+
 import numpy as np
 import pandas as pd
 from pandas.api.types import is_object_dtype, is_string_dtype
@@ -11,10 +13,12 @@ class CategoricalEncoder(BasePreprocessor):
     """Encode non-numeric columns with one-hot or ordinal encoding.
 
     Only object, string and category columns are encoded; other columns pass
-    through unchanged. Categories are learned only from ``fit`` data and
-    stored in ``categories_`` as ``{column: [category, ...]}``. Object and
-    string columns use their sorted values; category columns keep their
-    declared categories and order, including levels unused in ``fit`` data.
+    through unchanged. Categories are stored in ``categories_`` as
+    ``{column: [category, ...]}``. A column listed in ``categories`` uses the
+    given list in the given order. Otherwise categories are learned only from
+    ``fit`` data: object and string columns use their sorted values; category
+    columns keep their declared categories and order, including levels unused
+    in ``fit`` data.
 
     Parameters
     ----------
@@ -23,14 +27,34 @@ class CategoricalEncoder(BasePreprocessor):
         category, named ``<column>_<category>``. ``"ordinal"`` replaces it
         with the position of the category in ``categories_[column]``.
     handle_unknown : {"error", "ignore"}, default="error"
-        What ``transform`` does with a category not seen in ``fit``:
+        What ``transform`` does with a category not in ``categories_``:
         ``"error"`` raises a ``ValueError``; ``"ignore"`` encodes it as all
         zeros (one-hot) or ``-1`` (ordinal).
+    categories : dict or None, default=None
+        Categories, in order, for selected columns, as
+        ``{column: [category, ...]}``. For example
+        ``{"size": ["S", "M", "L"]}`` gives the ordinal codes ``S=0, M=1,
+        L=2`` and the one-hot columns ``size_S, size_M, size_L``. Columns not
+        in the dict are handled as described above. ``fit`` raises a
+        ``ValueError`` if a key is not a categorical column of ``X``, if a
+        list contains a value twice or a missing value, or if the ``fit``
+        data contains a value that is not in the column's list.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> X = pd.DataFrame({"size": ["S", "L", "M"]})
+    >>> encoder = CategoricalEncoder(
+    ...     method="ordinal", categories={"size": ["S", "M", "L"]}
+    ... )
+    >>> encoder.fit_transform(X)["size"].tolist()
+    [0, 2, 1]
     """
 
-    def __init__(self, method="onehot", handle_unknown="error"):
+    def __init__(self, method="onehot", handle_unknown="error", categories=None):
         self.method = method
         self.handle_unknown = handle_unknown
+        self.categories = categories
 
     def _fit(self, X, y=None):
         if self.method not in ("onehot", "ordinal"):
@@ -43,11 +67,16 @@ class CategoricalEncoder(BasePreprocessor):
                 "Use 'error' or 'ignore'."
             )
 
+        given = _check_given_categories(self.categories, X)
+
         categories = {}
         for column in X.columns:
             if _is_categorical(X[column]):
                 _check_no_missing(X[column])
-                if isinstance(X[column].dtype, pd.CategoricalDtype):
+                if column in given:
+                    _check_covers_values(given[column], X[column])
+                    categories[column] = given[column]
+                elif isinstance(X[column].dtype, pd.CategoricalDtype):
                     categories[column] = list(X[column].cat.categories)
                 else:
                     categories[column] = _sorted_unique(X[column])
@@ -120,6 +149,59 @@ def _check_no_missing(values):
         raise ValueError(
             f"Column {values.name!r} contains missing values; impute them first "
             "(for example with MissingValueImputer)."
+        )
+
+
+def _check_given_categories(categories, X):
+    """Validate the ``categories`` parameter and return a new
+    ``{column: list}`` dict; the parameter itself is never modified."""
+    if categories is None:
+        return {}
+    if not isinstance(categories, Mapping):
+        raise TypeError(
+            "categories must be a dict like {column: [category, ...]} or None, "
+            f"got {type(categories).__name__}."
+        )
+
+    not_columns = [key for key in categories if key not in X.columns]
+    if not_columns:
+        raise ValueError(
+            f"categories has keys that are not columns of X: {not_columns}."
+        )
+    not_categorical = [key for key in categories if not _is_categorical(X[key])]
+    if not_categorical:
+        raise ValueError(
+            "categories has keys that are not categorical (object, string or "
+            f"category) columns: {not_categorical}."
+        )
+
+    given = {}
+    for column, values in categories.items():
+        if isinstance(values, (str, bytes)) or not isinstance(values, Iterable):
+            raise TypeError(
+                f"categories[{column!r}] must be a list of categories, "
+                f"got {type(values).__name__}."
+            )
+        values = list(values)
+        index = pd.Index(values, dtype=object)
+        if index.hasnans:
+            raise ValueError(f"categories[{column!r}] contains a missing value.")
+        if index.has_duplicates:
+            duplicated = _sorted_unique(pd.Series(index[index.duplicated()]))
+            raise ValueError(
+                f"categories[{column!r}] contains duplicate values: {duplicated}."
+            )
+        given[column] = values
+    return given
+
+
+def _check_covers_values(categories, values):
+    missing = pd.Index(categories, dtype=object).get_indexer(values) == -1
+    if missing.any():
+        not_listed = _sorted_unique(values[missing])
+        raise ValueError(
+            f"Column {values.name!r} contains values that are not in "
+            f"categories[{values.name!r}]: {not_listed}. Add them to the list."
         )
 
 

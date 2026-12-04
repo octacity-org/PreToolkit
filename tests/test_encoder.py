@@ -202,6 +202,158 @@ def test_colliding_names_are_fine_for_ordinal():
     assert list(out.columns) == ["color", "color_red"]
 
 
+# --- categories= ------------------------------------------------------------
+
+
+SIZES = ["S", "M", "L"]
+
+
+def test_given_order_sets_ordinal_codes(train):
+    encoder = CategoricalEncoder(method="ordinal", categories={"size": SIZES})
+    out = encoder.fit_transform(train)
+    assert encoder.categories_["size"] == ["S", "M", "L"]
+    assert out["size"].tolist() == [0, 2, 1]
+
+
+def test_given_order_sets_onehot_column_order(train):
+    encoder = CategoricalEncoder(categories={"size": SIZES}).fit(train)
+    out = encoder.transform(train)
+    assert list(out.columns) == [
+        "age",
+        "city_Ankara",
+        "city_Izmir",
+        "size_S",
+        "size_M",
+        "size_L",
+    ]
+    assert out["size_S"].tolist() == [1, 0, 0]
+    assert out["size_L"].tolist() == [0, 1, 0]
+    assert encoder.get_feature_names_out() == list(out.columns)
+
+
+@pytest.mark.parametrize("method", ["onehot", "ordinal"])
+def test_columns_not_in_categories_behave_as_before(train, method):
+    default = CategoricalEncoder(method=method).fit(train)
+    custom = CategoricalEncoder(method=method, categories={"size": SIZES}).fit(train)
+    assert custom.categories_["city"] == default.categories_["city"]
+    city_columns = [c for c in default.transform(train).columns if c != "size"]
+    city_columns = [c for c in city_columns if not c.startswith("size_")]
+    pd.testing.assert_frame_equal(
+        custom.transform(train)[city_columns], default.transform(train)[city_columns]
+    )
+
+
+def test_empty_categories_dict_behaves_as_none(train):
+    default = CategoricalEncoder().fit(train)
+    empty = CategoricalEncoder(categories={}).fit(train)
+    assert empty.categories_ == default.categories_
+    pd.testing.assert_frame_equal(empty.transform(train), default.transform(train))
+
+
+def test_given_list_may_include_values_unused_in_fit(train):
+    encoder = CategoricalEncoder(
+        method="ordinal", categories={"size": ["XS", "S", "M", "L", "XL"]}
+    ).fit(train)
+    test = pd.DataFrame({"age": [1], "city": ["Izmir"], "size": ["XL"]})
+    assert encoder.transform(test)["size"].tolist() == [4]
+
+
+def test_given_order_overrides_category_dtype_order():
+    X = pd.DataFrame(
+        {"level": pd.Categorical(["low", "high"], categories=["high", "low"])}
+    )
+    encoder = CategoricalEncoder(
+        method="ordinal", categories={"level": ["low", "high"]}
+    ).fit(X)
+    assert encoder.categories_ == {"level": ["low", "high"]}
+    assert encoder.transform(X)["level"].tolist() == [0, 1]
+
+
+def test_given_list_accepts_any_iterable_and_stores_a_list(train):
+    encoder = CategoricalEncoder(categories={"size": ("S", "M", "L")}).fit(train)
+    assert encoder.categories_["size"] == ["S", "M", "L"]
+
+
+def test_handle_unknown_works_with_given_list(train):
+    test = pd.DataFrame({"age": [1], "city": ["Izmir"], "size": ["XL"]})
+    strict = CategoricalEncoder(method="ordinal", categories={"size": SIZES})
+    with pytest.raises(ValueError, match=r"'size'.*\['XL'\]"):
+        strict.fit(train).transform(test)
+    lenient = CategoricalEncoder(
+        method="ordinal", handle_unknown="ignore", categories={"size": SIZES}
+    )
+    assert lenient.fit(train).transform(test)["size"].tolist() == [-1]
+
+
+def test_fit_does_not_modify_categories_param(train):
+    sizes = ["S", "M", "L"]
+    categories = {"size": sizes}
+    encoder = CategoricalEncoder(categories=categories).fit(train)
+    assert encoder.categories is categories
+    assert categories == {"size": ["S", "M", "L"]}
+    encoder.categories_["size"].append("XL")
+    assert sizes == ["S", "M", "L"]
+
+
+def test_given_list_with_value_missing_from_fit_data_raises(train):
+    encoder = CategoricalEncoder(categories={"size": ["S", "M"]})
+    with pytest.raises(ValueError, match=r"'size'.*not in categories.*\['L'\]"):
+        encoder.fit(train)
+
+
+def test_key_that_is_not_a_column_raises(train):
+    encoder = CategoricalEncoder(categories={"colour": ["red"]})
+    with pytest.raises(ValueError, match=r"not columns of X: \['colour'\]"):
+        encoder.fit(train)
+
+
+def test_key_that_is_not_a_categorical_column_raises(train):
+    encoder = CategoricalEncoder(categories={"age": [25, 30, 40]})
+    with pytest.raises(ValueError, match=r"not categorical.*\['age'\]"):
+        encoder.fit(train)
+
+
+def test_duplicate_value_in_given_list_raises(train):
+    encoder = CategoricalEncoder(categories={"size": ["S", "M", "L", "M"]})
+    with pytest.raises(ValueError, match=r"categories\['size'\].*duplicate.*\['M'\]"):
+        encoder.fit(train)
+
+
+def test_missing_value_in_given_list_raises(train):
+    encoder = CategoricalEncoder(categories={"size": ["S", "M", "L", None]})
+    with pytest.raises(ValueError, match=r"categories\['size'\].*missing"):
+        encoder.fit(train)
+
+
+@pytest.mark.parametrize("categories", [["S", "M", "L"], "size"])
+def test_categories_that_is_not_a_dict_raises(train, categories):
+    with pytest.raises(TypeError, match="dict"):
+        CategoricalEncoder(categories=categories).fit(train)
+
+
+@pytest.mark.parametrize("values", ["SML", 3])
+def test_given_value_that_is_not_a_list_raises(train, values):
+    with pytest.raises(TypeError, match=r"categories\['size'\].*list"):
+        CategoricalEncoder(categories={"size": values}).fit(train)
+
+
+def test_invalid_categories_are_rejected_in_fit_not_init(train):
+    encoder = CategoricalEncoder(categories={"size": ["S"]})  # does not raise
+    with pytest.raises(ValueError):
+        encoder.fit(train)
+    with pytest.raises(NotFittedError):
+        encoder.transform(train)
+
+
+def test_failed_refit_leaves_encoder_unfitted(train):
+    encoder = CategoricalEncoder().fit(train)
+    encoder.set_params(categories={"size": ["S"]})
+    with pytest.raises(ValueError):
+        encoder.fit(train)
+    with pytest.raises(NotFittedError):
+        encoder.transform(train)
+
+
 # --- get_feature_names_out --------------------------------------------------
 
 
@@ -254,8 +406,21 @@ def test_transform_keeps_index(train):
 def test_clone_of_fitted_encoder_is_unfitted_copy(train):
     encoder = CategoricalEncoder(method="ordinal").fit(train)
     copy = clone(encoder)
-    assert copy.get_params() == {"method": "ordinal", "handle_unknown": "error"}
+    assert copy.get_params() == {
+        "method": "ordinal",
+        "handle_unknown": "error",
+        "categories": None,
+    }
     assert not hasattr(copy, "categories_")
+
+
+def test_get_params_and_clone_keep_categories_dict(train):
+    categories = {"size": ["S", "M", "L"]}
+    encoder = CategoricalEncoder(method="ordinal", categories=categories).fit(train)
+    assert encoder.get_params()["categories"] is categories
+    copy = clone(encoder)
+    assert copy.get_params()["categories"] == {"size": ["S", "M", "L"]}
+    assert copy.fit(train).categories_["size"] == ["S", "M", "L"]
 
 
 def test_cross_val_score_runs_in_sklearn_pipeline(xy):
@@ -281,3 +446,24 @@ def test_grid_search_tunes_method(xy):
     )
     search.fit(X, y)
     assert search.best_params_["categoricalencoder__method"] in ("onehot", "ordinal")
+
+
+def test_grid_search_keeps_categories_dict(xy):
+    X, y = xy
+    order = {"city": ["Istanbul", "Izmir", "Ankara"]}
+    pipe = make_pipeline(
+        CategoricalEncoder(method="ordinal", handle_unknown="ignore"),
+        LogisticRegression(),
+    )
+    search = GridSearchCV(
+        pipe,
+        {"categoricalencoder__categories": [order]},
+        cv=3,
+        error_score="raise",
+    )
+    search.fit(X, y)
+    assert search.best_params_["categoricalencoder__categories"] == order
+    best = search.best_estimator_[0]
+    assert best.get_params()["categories"] == {"city": ["Istanbul", "Izmir", "Ankara"]}
+    assert best.categories_["city"] == ["Istanbul", "Izmir", "Ankara"]
+    assert order == {"city": ["Istanbul", "Izmir", "Ankara"]}

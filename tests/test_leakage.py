@@ -31,6 +31,10 @@ BLOCKS = [
     MissingValueImputer(strategy="most_frequent"),
     CategoricalEncoder(method="onehot", handle_unknown="ignore"),
     CategoricalEncoder(method="ordinal", handle_unknown="ignore"),
+    # A custom order that differs from the declared ``SIZES`` order.
+    CategoricalEncoder(
+        method="ordinal", handle_unknown="ignore", categories={"size": ["L", "M", "S"]}
+    ),
     FeatureScaler(method="standard"),
     FeatureScaler(method="minmax"),
     FeatureScaler(method="robust"),
@@ -230,6 +234,7 @@ def test_refit_keeps_nothing_from_the_first_fit(block, train):
             "age": [5.0, 6.0, np.nan, 8.0],
             "income": [1, 2, 3, 4],
             "city": ["Van", "Van", "Mus", "Van"],
+            "size": pd.Categorical(["M", "S", "S", "L"], dtype=SIZES),
             "colour": ["red", "blue", "red", "red"],  # a column `train` lacks
         }
     )
