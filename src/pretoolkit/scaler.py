@@ -5,7 +5,7 @@ import pandas as pd
 
 from pretoolkit.base import BasePreprocessor
 
-_METHODS = ("standard", "minmax")
+_METHODS = ("standard", "minmax", "robust")
 
 
 class FeatureScaler(BasePreprocessor):
@@ -13,10 +13,14 @@ class FeatureScaler(BasePreprocessor):
 
     Parameters
     ----------
-    method : {"standard", "minmax"}, default "standard"
+    method : {"standard", "minmax", "robust"}, default "standard"
         ``"standard"`` subtracts the mean and divides by the population
         standard deviation (``ddof=0``). ``"minmax"`` subtracts the minimum
         and divides by the range, mapping the training data to ``[0, 1]``.
+        ``"robust"`` subtracts the median and divides by the interquartile
+        range (75th minus 25th percentile), so outliers have little effect on
+        the scale of the other values. It matches scikit-learn's
+        ``RobustScaler`` defaults.
 
     Non-numeric (including boolean) columns pass through unchanged. Missing
     values are ignored when learning statistics and stay missing. A constant
@@ -49,9 +53,12 @@ class FeatureScaler(BasePreprocessor):
         if self.method == "standard":
             center = numeric.mean()
             scale = numeric.std(ddof=0)
-        else:
+        elif self.method == "minmax":
             center = numeric.min()
             scale = numeric.max() - center
+        else:
+            center = numeric.median()
+            scale = numeric.quantile(0.75) - numeric.quantile(0.25)
         self.center_ = {col: float(center[col]) for col in numeric.columns}
         # A spread at the level of floating-point rounding error (relative to the
         # column's magnitude) is treated as zero, like scikit-learn does.
