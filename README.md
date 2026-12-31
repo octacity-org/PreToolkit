@@ -132,6 +132,9 @@ Concrete blocks:
 
 Pipeline (also a BasePreprocessor):
   \-- chains blocks, applied in sequence
+
+Columns (also a BasePreprocessor):
+  \-- applies one block to selected columns, passes the rest through
 ```
 
 Because every block shares `fit` / `transform`, the pipeline treats them uniformly, and new blocks can be added without touching existing code. Each block only implements its own `_fit` and `_transform`; the shared logic (fitted-state checks, leakage guard) lives in the base class.
@@ -166,6 +169,29 @@ print(encoder.fit_transform(X)["size"].tolist())
 # [0, 2, 1]
 ```
 
+Each block picks its columns by type, so a scaler after the encoder also scales
+the one-hot columns. `Columns` applies a block to the columns you list and leaves
+every other column unchanged. With the quick start data, only `age` and `salary`
+are scaled and the one-hot columns stay 0/1:
+
+```python
+from pretoolkit import Columns
+
+pipe = Pipeline(
+    [
+        MissingValueImputer(strategy="median"),
+        CategoricalEncoder(method="onehot"),
+        Columns(FeatureScaler(), columns=["age", "salary"]),
+    ]
+)
+print(pipe.fit_transform(X_train).round(2))
+#     age  city_London  city_Paris  salary
+# 0 -1.61            0           1   -1.15
+# 1  0.23            1           0   -0.23
+# 2  0.23            0           1   -0.23
+# 3  1.15            0           1    1.61
+```
+
 | Block | What it does | Options |
 |-------|--------------|---------|
 | `MissingValueImputer` | Fills missing values | `mean`, `median`, `most_frequent` |
@@ -173,6 +199,7 @@ print(encoder.fit_transform(X)["size"].tolist())
 | `OutlierClipper` | Clips outliers to bounds learned from training data (never drops rows) | `iqr` (`factor`), `quantile` (`quantiles`) |
 | `FeatureScaler` | Normalizes value ranges | `standard`, `minmax`, `robust` |
 | `Pipeline` | Chains blocks in sequence | — |
+| `Columns` | Applies a block to selected columns only | `Columns(block, columns=[...])`; tune the block as `block__<param>` |
 
 ---
 

@@ -20,6 +20,7 @@ import pretoolkit
 from pretoolkit import (
     BasePreprocessor,
     CategoricalEncoder,
+    Columns,
     FeatureScaler,
     MissingValueImputer,
     OutlierClipper,
@@ -41,12 +42,28 @@ BLOCKS = [
     FeatureScaler(method="robust"),
     OutlierClipper(method="iqr", factor=1.5),
     OutlierClipper(method="quantile", quantiles=(0.01, 0.99)),
+    # A block that keeps its column names, and one that renames them.
+    Columns(FeatureScaler(), columns=["age", "income"]),
+    Columns(CategoricalEncoder(handle_unknown="ignore"), columns=["city"]),
+    # A pipeline inside Columns.
+    Columns(
+        Pipeline([MissingValueImputer(strategy="median"), OutlierClipper()]),
+        columns=["age"],
+    ),
     # The README quick start chain.
     Pipeline(
         [
             ("imputer", MissingValueImputer(strategy="median")),
             ("encoder", CategoricalEncoder(handle_unknown="ignore")),
             FeatureScaler(),
+        ]
+    ),
+    # The same chain, scaling only the numeric columns.
+    Pipeline(
+        [
+            ("imputer", MissingValueImputer(strategy="median")),
+            ("encoder", CategoricalEncoder(handle_unknown="ignore")),
+            ("scaler", Columns(FeatureScaler(), columns=["age", "income"])),
         ]
     ),
 ]
@@ -57,7 +74,10 @@ SIZES = pd.CategoricalDtype(["S", "M", "L"], ordered=True)
 def _block_id(block):
     if isinstance(block, Pipeline):
         return "Pipeline(" + ", ".join(block.named_steps) + ")"
-    params = ", ".join(f"{k}={v!r}" for k, v in block.get_params().items())
+    params = ", ".join(
+        f"{k}={_block_id(v) if isinstance(v, BasePreprocessor) else repr(v)}"
+        for k, v in block.get_params(deep=False).items()
+    )
     return f"{type(block).__name__}({params})"
 
 
@@ -120,10 +140,12 @@ def extreme():
 def learned_state(block):
     """Everything a block learned in fit: its attributes ending in ``_``.
 
-    For a pipeline, the learned state of every step is included as well.
+    A learned attribute that is itself a block (such as ``Columns.block_``) is
+    replaced by that block's learned state. For a pipeline, the learned state
+    of every step is included as well.
     """
     state = {
-        name: value
+        name: learned_state(value) if isinstance(value, BasePreprocessor) else value
         for name, value in vars(block).items()
         if name.endswith("_") and not name.startswith("_")
     }

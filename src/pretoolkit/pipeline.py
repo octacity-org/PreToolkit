@@ -99,8 +99,8 @@ class Pipeline(BasePreprocessor):
         """Validate ``set_params`` arguments without changing anything.
 
         Returns the new ``steps`` and ``{step name: {param: value}}``. Nested
-        pipelines are validated recursively, so an error deep in the tree
-        still leaves every step unchanged.
+        pipelines and ``Columns`` blocks are validated recursively, so an
+        error deep in the tree still leaves every step unchanged.
         """
         params = dict(params)
         steps = params.pop("steps", self.steps)
@@ -126,13 +126,20 @@ class Pipeline(BasePreprocessor):
             name, _, param = key.partition("__")
             if name not in blocks:
                 raise ValueError(f"Unknown step {name!r} in {key!r}. Steps: {names}.")
-            if param not in blocks[name].get_params(deep=True):
-                raise ValueError(f"Step {name!r} has no parameter {param!r}.")
             nested.setdefault(name, {})[param] = value
 
         for name, step_params in nested.items():
-            if isinstance(blocks[name], Pipeline):
-                blocks[name]._plan_set_params(step_params)
+            plan = getattr(blocks[name], "_plan_set_params", None)
+            if plan is not None:
+                # The step checks its own parameters, including those of a
+                # block it replaces in the same call (``inner__s=...`` together
+                # with ``inner__s__param=...``).
+                plan(step_params)
+                continue
+            valid = blocks[name].get_params(deep=True)
+            for param in step_params:
+                if param not in valid:
+                    raise ValueError(f"Step {name!r} has no parameter {param!r}.")
         return steps, nested
 
 

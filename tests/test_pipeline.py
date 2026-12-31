@@ -267,6 +267,24 @@ def test_invalid_nested_set_params_changes_nothing():
     assert first.offset == 0.0
 
 
+def test_nested_step_can_be_replaced_together_with_its_new_parameter():
+    # The new step's parameters are checked, not the replaced step's.
+    inner = Pipeline([("s", Shift())])
+    outer = Pipeline([("inner", inner)])
+    outer.set_params(inner__s=Rename(), inner__s__prefix="x_")
+    assert isinstance(inner.named_steps["s"], Rename)
+    assert inner.named_steps["s"].prefix == "x_"
+
+
+def test_parameter_of_a_replaced_nested_step_is_checked_on_the_new_step():
+    old = Shift()
+    inner = Pipeline([("s", old)])
+    outer = Pipeline([("inner", inner)])
+    with pytest.raises(ValueError, match="no parameter 'offset'"):
+        outer.set_params(inner__s=Rename(), inner__s__offset=1.0)
+    assert inner.named_steps["s"] is old
+
+
 def test_nested_pipelines_expose_and_set_deep_parameters():
     inner = Pipeline([("center", Shift())])
     outer = Pipeline([("inner", inner)])
