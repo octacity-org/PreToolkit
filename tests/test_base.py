@@ -7,7 +7,8 @@ from sklearn.model_selection import GridSearchCV, cross_val_score
 from sklearn.pipeline import make_pipeline
 from sklearn.utils.validation import check_is_fitted
 
-from pretoolkit import BasePreprocessor, NotFittedError
+from pretoolkit import BasePreprocessor, NotFittedError, Pipeline
+from pretoolkit.base import _clone
 
 
 class Dummy(BasePreprocessor):
@@ -271,3 +272,26 @@ def test_grid_search_sets_block_parameters(xy):
     search = GridSearchCV(pipe, {"dummy__a": [1, 2]}, cv=3, error_score="raise")
     search.fit(X, y)
     assert search.best_params_["dummy__a"] in (1, 2)
+
+
+# --- _clone -----------------------------------------------------------------
+
+
+def test_clone_without_sklearn_copies_parameters_and_nested_blocks(train):
+    settings = {"scale": [1, 2]}
+    inner = Dummy(a=settings)
+    pipe = Pipeline([("inner", inner), Dummy(a=3)])
+    pipe.fit(train)
+
+    copy = _clone(pipe)
+    assert type(copy) is Pipeline
+    assert not hasattr(copy, "feature_names_in_")
+    name, copied_inner = copy.steps[0]
+    assert name == "inner"
+    assert copied_inner is not inner
+    assert not hasattr(copied_inner, "means_")
+    # Parameter values are deep copies: equal, but not shared.
+    assert copied_inner.a == settings
+    assert copied_inner.a is not settings
+    assert copied_inner.a["scale"] is not settings["scale"]
+    assert copy.steps[1].a == 3

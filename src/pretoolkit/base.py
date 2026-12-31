@@ -1,5 +1,6 @@
 """Shared contract for all preprocessing blocks."""
 
+import copy
 import inspect
 from abc import ABC, abstractmethod
 
@@ -139,6 +140,29 @@ class BasePreprocessor(ABC):
                 "Columns differ from those seen in fit "
                 f"(missing: {missing}, unexpected: {unexpected})."
             )
+
+
+def _clone(block):
+    """Return an unfitted copy of ``block`` with copies of its parameters.
+
+    Works like ``sklearn.base.clone`` without importing scikit-learn: blocks
+    found in the parameters (also inside lists and tuples, such as a
+    pipeline's steps) are cloned the same way, and any other value is deep
+    copied, so the copy shares no state with the original.
+    """
+    params = {
+        name: _clone_param(value)
+        for name, value in block.get_params(deep=False).items()
+    }
+    return type(block)(**params)
+
+
+def _clone_param(value):
+    if isinstance(value, BasePreprocessor):
+        return _clone(value)
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return type(value)(_clone_param(item) for item in value)
+    return copy.deepcopy(value)
 
 
 def _check_dataframe(X):

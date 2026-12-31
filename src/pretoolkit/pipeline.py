@@ -99,8 +99,8 @@ class Pipeline(BasePreprocessor):
         """Validate ``set_params`` arguments without changing anything.
 
         Returns the new ``steps`` and ``{step name: {param: value}}``. Nested
-        pipelines are validated recursively, so an error deep in the tree
-        still leaves every step unchanged.
+        pipelines and ``Columns`` blocks are validated recursively, so an
+        error deep in the tree still leaves every step unchanged.
         """
         params = dict(params)
         steps = params.pop("steps", self.steps)
@@ -131,8 +131,9 @@ class Pipeline(BasePreprocessor):
             nested.setdefault(name, {})[param] = value
 
         for name, step_params in nested.items():
-            if isinstance(blocks[name], Pipeline):
-                blocks[name]._plan_set_params(step_params)
+            plan = getattr(blocks[name], "_plan_set_params", None)
+            if plan is not None:
+                plan(step_params)
         return steps, nested
 
 
