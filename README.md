@@ -9,9 +9,9 @@ PreToolkit provides data preparation steps — imputation, encoding, scaling, an
 
 > Part of the [Octacity](https://github.com/octacity-org) community · built by the **.LUCID** team.
 
-> **Status: v0.1.0, the first release.** The core building blocks (`MissingValueImputer`,
-> `CategoricalEncoder`, `FeatureScaler`) and `Pipeline` are in place; the API may still
-> change before 1.0. See the
+> **Status: v0.2.0.** Blocks for imputation, encoding, outlier clipping and scaling,
+> `Columns` to apply a block to selected columns only, and `Pipeline` to chain them are
+> in place; the API may still change before 1.0. See the
 > [quickstart notebook](https://github.com/octacity-org/PreToolkit/blob/main/examples/quickstart.ipynb)
 > for a walkthrough.
 
@@ -64,6 +64,7 @@ import numpy as np
 import pandas as pd
 from pretoolkit import (
     CategoricalEncoder,
+    Columns,
     FeatureScaler,
     MissingValueImputer,
     Pipeline,
@@ -90,7 +91,8 @@ pipe = Pipeline(
     [
         MissingValueImputer(strategy="median"),
         CategoricalEncoder(method="onehot"),
-        FeatureScaler(method="standard"),
+        # Scale only these two, so the one-hot columns stay 0/1
+        Columns(FeatureScaler(method="standard"), columns=["age", "salary"]),
     ]
 )
 
@@ -103,10 +105,10 @@ print(pipe.get_feature_names_out())
 
 print(X_train_clean.round(2))
 #     age  city_London  city_Paris  salary
-# 0 -1.61        -0.58        0.58   -1.15
-# 1  0.23         1.73       -1.73   -0.23
-# 2  0.23        -0.58        0.58   -0.23
-# 3  1.15        -0.58        0.58    1.61
+# 0 -1.61            0           1   -1.15
+# 1  0.23            1           0   -0.23
+# 2  0.23            0           1   -0.23
+# 3  1.15            0           1    1.61
 ```
 
 The key detail: `fit` runs on the training data only. When you call `transform` on the test set, the statistics learned from training are applied — the test set never leaks into the fitting process.
@@ -169,27 +171,25 @@ print(encoder.fit_transform(X)["size"].tolist())
 # [0, 2, 1]
 ```
 
-Each block picks its columns by type, so a scaler after the encoder also scales
+Each block picks its columns by type, so a scaler after the encoder would also scale
 the one-hot columns. `Columns` applies a block to the columns you list and leaves
-every other column unchanged. With the quick start data, only `age` and `salary`
-are scaled and the one-hot columns stay 0/1:
+every other column unchanged, as in the quick start. The block can also be a whole
+`Pipeline`, for example to clip outliers and then scale a single column:
 
 ```python
-from pretoolkit import Columns
+from pretoolkit import Columns, FeatureScaler, OutlierClipper, Pipeline
 
-pipe = Pipeline(
-    [
-        MissingValueImputer(strategy="median"),
-        CategoricalEncoder(method="onehot"),
-        Columns(FeatureScaler(), columns=["age", "salary"]),
-    ]
+X = pd.DataFrame(
+    {"salary": [40000, 50000, 60000, 70000, 1000000], "member": [0, 1, 0, 0, 1]}
 )
-print(pipe.fit_transform(X_train).round(2))
-#     age  city_London  city_Paris  salary
-# 0 -1.61            0           1   -1.15
-# 1  0.23            1           0   -0.23
-# 2  0.23            0           1   -0.23
-# 3  1.15            0           1    1.61
+clip_and_scale = Pipeline([OutlierClipper(), FeatureScaler(method="robust")])
+print(Columns(clip_and_scale, columns=["salary"]).fit_transform(X))
+#    salary  member
+# 0    -1.0       0
+# 1    -0.5       1
+# 2     0.0       0
+# 3     0.5       0
+# 4     2.0       1
 ```
 
 | Block | What it does | Options |
@@ -205,12 +205,12 @@ print(pipe.fit_transform(X_train).round(2))
 
 ## Roadmap
 
-**v0.1 (released)** — the three blocks above, a pipeline to chain them, leakage protection, unit tests, and documentation. See the [changelog](https://github.com/octacity-org/PreToolkit/blob/main/CHANGELOG.md).
+- **v0.1 (released)** — imputation, encoding, scaling, a pipeline to chain them, leakage protection, unit tests, and documentation
+- **v0.2 (released)** — ordinal encoding with custom order, robust scaler, outlier handling, applying a block to selected columns only
 
-Beyond v0.1, each feature is an open contribution opportunity:
+See the [changelog](https://github.com/octacity-org/PreToolkit/blob/main/CHANGELOG.md) for details. Beyond v0.2, each feature is an open contribution opportunity:
 
-- **v0.2 (next)** — ordinal encoding with custom order, robust scaler, outlier handling, applying a block to selected columns only
-- **v0.3** — feature binning, interaction terms, full-chain feature-name mapping
+- **v0.3 (next)** — feature binning, interaction terms, full-chain feature-name mapping
 - **v0.4+** — target / frequency / binary encoding for high-cardinality columns, pipeline save & load
 
 ---

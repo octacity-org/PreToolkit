@@ -5,6 +5,40 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project use
 [semantic versioning](https://semver.org/). Before 1.0, minor versions may change the
 public API.
 
+## [0.2.0] - 2026-12-31
+
+Blocks can now be applied to selected columns only, so scaling after one-hot encoding
+leaves the 0/1 columns alone. This release also adds outlier clipping, robust scaling
+and a custom category order.
+
+### Added
+
+- `Columns`: applies any block, or a whole `Pipeline`, to the columns you list and
+  leaves every other column unchanged, for example
+  `Columns(FeatureScaler(), columns=["age", "salary"])`. The block's parameters are
+  reachable as `block__<param>` in `set_params` and `GridSearchCV`.
+  ([#20](https://github.com/octacity-org/PreToolkit/issues/20), by @akifkulll)
+- `OutlierClipper`: clips numeric columns to bounds learned from the training data,
+  with `method="iqr"` (`factor`) or `"quantile"` (`quantiles`). It never drops rows.
+  ([#23](https://github.com/octacity-org/PreToolkit/issues/23), by @himmetcanumutlu)
+- `FeatureScaler`: `method="robust"` scales by the median and interquartile range, so
+  outliers have little effect on the other values.
+  ([#22](https://github.com/octacity-org/PreToolkit/issues/22), by
+  @amarjithkumar2007-wq)
+- `CategoricalEncoder`: `categories={"size": ["S", "M", "L"]}` sets the category order
+  of a column, for both ordinal codes and one-hot columns.
+  ([#21](https://github.com/octacity-org/PreToolkit/issues/21), by @mehmeterencakmak)
+
+### Fixed
+
+- `FeatureScaler` treats a column whose spread is only floating-point rounding noise as
+  constant and returns values of about 0, instead of amplifying the noise.
+  ([#24](https://github.com/octacity-org/PreToolkit/issues/24), by
+  @amarjithkumar2007-wq)
+- `Pipeline.set_params` can replace a step of a nested pipeline and set a parameter of
+  the new step in the same call. The parameter was checked against the replaced step
+  before. ([#29](https://github.com/octacity-org/PreToolkit/pull/29), by @akifkulll)
+
 ## [0.1.0] - 2026-11-14
 
 The first release: composable preprocessing blocks that learn only from training data,
@@ -40,11 +74,5 @@ leakage.
 - Releases built and published with [OmniShip](https://github.com/octacity-org/omniship)
   and PyPI Trusted Publishing.
 
-### Known limitations
-
-- `FeatureScaler` scales every numeric column, including one-hot columns produced by
-  `CategoricalEncoder`. Applying a block to selected columns only is planned for 0.2.
-- `FeatureScaler` treats only an exactly zero spread as constant; for a nearly constant
-  float column (spread around 1e-16) it amplifies rounding noise instead of returning 0.
-
+[0.2.0]: https://github.com/octacity-org/PreToolkit/releases/tag/v0.2.0
 [0.1.0]: https://github.com/octacity-org/PreToolkit/releases/tag/v0.1.0
