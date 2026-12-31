@@ -4,7 +4,7 @@ from collections.abc import Iterable
 
 import pandas as pd
 
-from pretoolkit.base import BasePreprocessor, _clone
+from pretoolkit.base import BasePreprocessor, _check_dataframe, _clone
 
 
 class Columns(BasePreprocessor):
@@ -25,6 +25,11 @@ class Columns(BasePreprocessor):
     stays where it was. If the block creates or renames columns (as the
     encoder does), its output columns, in the block's order, take the place
     of the first selected column.
+
+    ``fit_transform`` uses the block's own ``fit_transform``, as ``Pipeline``
+    does, so a block whose ``fit_transform`` differs from
+    ``fit().transform()`` (such as a cross-fitted target encoder) behaves the
+    same inside ``Columns``.
 
     Both parameters are validated in ``fit``: ``TypeError`` if ``block`` is
     not a block or ``columns`` is not a list of names; ``ValueError`` if
@@ -60,11 +65,24 @@ class Columns(BasePreprocessor):
         self.block = block
         self.columns = columns
 
-    def _fit(self, X, y=None):
+    def fit_transform(self, X, y=None):
+        # Same contract as BasePreprocessor.fit, but the block's own
+        # fit_transform output is reused instead of calling fit, then transform.
+        self.__dict__.pop("feature_names_in_", None)
+        X = _check_dataframe(X)
+        transformed = self._fit(X, y, fit_transform=True)
+        self.feature_names_in_ = list(X.columns)
+        return self._combine(X, transformed)
+
+    def _fit(self, X, y=None, fit_transform=False):
         _check_block(self.block)
         selected = _check_columns(self.columns, X)
         block = _clone(self.block)
-        block.fit(X[selected], y)
+        transformed = None
+        if fit_transform:
+            transformed = block.fit_transform(X[selected], y)
+        else:
+            block.fit(X[selected], y)
 
         chosen = set(selected)
         unselected = {col for col in X.columns if col not in chosen}
@@ -76,26 +94,32 @@ class Columns(BasePreprocessor):
             )
         self.block_ = block
         self.columns_ = selected
+        return transformed
 
     def _transform(self, X):
-        transformed = self.block_.transform(X[self.columns_])
+        return self._combine(X, self.block_.transform(X[self.columns_]))
+
+    def _combine(self, X, transformed):
+        """Put the block's output and the unselected columns of ``X`` together."""
         outputs = list(transformed.columns)
         expected = list(self.block_.get_feature_names_out())
         if outputs != expected:
             raise ValueError(
-                f"{type(self.block_).__name__}.transform returned the columns "
-                f"{outputs}, but its get_feature_names_out() gives {expected}."
+                f"{type(self.block_).__name__} returned the columns {outputs}, "
+                f"but its get_feature_names_out() gives {expected}."
             )
         if not transformed.index.equals(X.index):
             raise ValueError(
-                f"{type(self.block_).__name__}.transform changed the row index; "
+                f"{type(self.block_).__name__} changed the row index; "
                 "a block must return the rows of its input, in the same order."
             )
         parts = [
             transformed[name] if from_block else X[name]
             for from_block, name in _layout(list(X.columns), self.columns_, outputs)
         ]
-        return pd.concat(parts, axis=1)
+        out = pd.concat(parts, axis=1)
+        out.columns.name = X.columns.name
+        return out
 
     def get_feature_names_out(self, input_features=None):
         """Return the output column names, in output order."""
@@ -156,15 +180,18 @@ class Columns(BasePreprocessor):
                     f"Cannot set {['block__' + p for p in nested]}: block is "
                     f"not a BasePreprocessor, got {block!r}."
                 )
-            valid = block.get_params(deep=True)
-            invalid = [f"block__{p}" for p in nested if p not in valid]
-            if invalid:
-                raise ValueError(
-                    f"{type(block).__name__} has no parameters matching {invalid}."
-                )
             plan = getattr(block, "_plan_set_params", None)
             if plan is not None:
+                # A nested pipeline checks its own parameters, including those
+                # of a step it replaces in the same call.
                 plan(nested)
+            else:
+                valid = block.get_params(deep=True)
+                invalid = [f"block__{p}" for p in nested if p not in valid]
+                if invalid:
+                    raise ValueError(
+                        f"{type(block).__name__} has no parameters matching {invalid}."
+                    )
         return block, columns, nested
 
 

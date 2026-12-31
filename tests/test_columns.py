@@ -84,6 +84,21 @@ class ResetIndex(BasePreprocessor):
         return X.reset_index(drop=True)
 
 
+class CrossFit(BasePreprocessor):
+    """Like a cross-fitted target encoder: fit_transform gives training rows
+    other values than fit().transform() would."""
+
+    def _fit(self, X, y=None):
+        self.fitted_ = True
+
+    def _transform(self, X):
+        return X
+
+    def fit_transform(self, X, y=None):
+        self.fit(X, y)
+        return X + 1000
+
+
 @pytest.fixture
 def train():
     return pd.DataFrame(
@@ -213,9 +228,11 @@ def test_refit_replaces_the_fitted_block(train):
     assert wrapper.block_.means_["a"] == pytest.approx(25.0)
 
 
-def test_y_is_passed_to_the_block(train):
+@pytest.mark.parametrize("method", ["fit", "fit_transform"])
+def test_y_is_passed_to_the_block(train, method):
     y = np.array([0, 1, 0, 1])
-    wrapper = Columns(RememberY(), ["a"]).fit(train, y)
+    wrapper = Columns(RememberY(), ["a"])
+    getattr(wrapper, method)(train, y)
     assert wrapper.block_.y_ is y
 
 
@@ -235,6 +252,37 @@ def test_index_and_dtypes_are_kept(train):
         assert out[col].dtype == train[col].dtype
 
 
+def test_fit_transform_uses_the_blocks_fit_transform(train):
+    wrapper = Columns(CrossFit(), ["a"])
+    out = wrapper.fit_transform(train)
+    assert out["a"].tolist() == [1001.0, 1002.0, 1003.0, 1004.0]
+    pd.testing.assert_series_equal(out["b"], train["b"])
+    # Later transforms use the fitted block's transform.
+    assert wrapper.transform(train)["a"].tolist() == [1.0, 2.0, 3.0, 4.0]
+    # Inside a Pipeline the block's fit_transform is used as well.
+    pipe = Pipeline([Columns(CrossFit(), ["a"])])
+    assert pipe.fit_transform(train)["a"].tolist() == [1001.0, 1002.0, 1003.0, 1004.0]
+
+
+@pytest.mark.parametrize("method", ["fit", "fit_transform"])
+def test_fit_and_fit_transform_learn_the_same_state(train, method):
+    wrapper = Columns(Shift(), ["b", "a"])
+    getattr(wrapper, method)(train)
+    assert wrapper.feature_names_in_ == list(train.columns)
+    assert wrapper.columns_ == ["a", "b"]
+    pd.testing.assert_series_equal(
+        wrapper.block_.means_, Shift().fit(train[["a", "b"]]).means_
+    )
+
+
+@pytest.mark.parametrize("block", [Shift(), Rename()])
+def test_name_of_the_columns_index_is_kept(train, block):
+    train.columns.name = "features"
+    wrapper = Columns(block, ["a"])
+    assert wrapper.fit_transform(train).columns.name == "features"
+    assert wrapper.transform(train).columns.name == "features"
+
+
 def test_transform_before_fit_raises(train):
     with pytest.raises(NotFittedError):
         Columns(Shift(), ["a"]).transform(train)
@@ -246,11 +294,12 @@ def test_input_columns_are_checked(train):
         wrapper.transform(train.drop(columns="city"))
 
 
-def test_failed_refit_leaves_wrapper_unfitted(train):
+@pytest.mark.parametrize("method", ["fit", "fit_transform"])
+def test_failed_refit_leaves_wrapper_unfitted(train, method):
     wrapper = Columns(Shift(), ["a"]).fit(train)
     wrapper.set_params(block=Explode())
     with pytest.raises(RuntimeError, match="boom"):
-        wrapper.fit(train)
+        getattr(wrapper, method)(train)
     with pytest.raises(NotFittedError):
         wrapper.transform(train)
 
@@ -474,6 +523,31 @@ def test_pipeline_validates_a_columns_step_before_changing_anything():
     assert inner.offset == 0.0
 
 
+def test_pipeline_can_replace_a_columns_block_and_set_its_new_parameter():
+    # Found in review: the parameter used to be checked on the old block.
+    pipe = Pipeline([("c", Columns(MissingValueImputer(), ["a"]))])
+    pipe.set_params(c__block=FeatureScaler(), c__block__method="minmax")
+    block = pipe.named_steps["c"].block
+    assert isinstance(block, FeatureScaler)
+    assert block.method == "minmax"
+
+
+def test_parameter_of_a_replaced_block_is_checked_on_the_new_block():
+    old = MissingValueImputer()
+    pipe = Pipeline([("c", Columns(old, ["a"]))])
+    with pytest.raises(ValueError, match="block__strategy"):
+        pipe.set_params(c__block=FeatureScaler(), c__block__strategy="mean")
+    assert pipe.named_steps["c"].block is old
+
+
+def test_columns_can_replace_a_step_of_its_pipeline_and_set_its_new_parameter():
+    wrapper = Columns(Pipeline([("s", Shift())]), ["a"])
+    wrapper.set_params(block__s=Rename(), block__s__prefix="x_")
+    step = wrapper.block.named_steps["s"]
+    assert isinstance(step, Rename)
+    assert step.prefix == "x_"
+
+
 # --- scikit-learn compatibility ---------------------------------------------
 
 
@@ -528,6 +602,29 @@ def test_grid_search_through_a_pretoolkit_pipeline(xy):
         "standard",
         "minmax",
     )
+
+
+def test_grid_search_swaps_the_inner_block_through_a_pretoolkit_pipeline(xy):
+    X, y = xy
+    prep = Pipeline([("scale", Columns(FeatureScaler(), ["x1", "x2"]))])
+    model = make_pipeline(prep, LogisticRegression())
+    search = GridSearchCV(
+        model,
+        [
+            {
+                "pipeline__scale__block": [FeatureScaler()],
+                "pipeline__scale__block__method": ["minmax", "robust"],
+            },
+            {
+                "pipeline__scale__block": [MissingValueImputer()],
+                "pipeline__scale__block__strategy": ["median"],
+            },
+        ],
+        cv=3,
+        error_score="raise",
+    )
+    search.fit(X, y)
+    assert len(search.cv_results_["params"]) == 3
 
 
 # --- documentation ----------------------------------------------------------
